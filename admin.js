@@ -1826,10 +1826,11 @@ async function loadSignatureStatus() {
       supabaseClient
         .from('departments')
         .select('id, name, sort_order')
-        .eq('org_id', orgId),
+        .eq('org_id', orgId)
+        .order('sort_order', { ascending: true }),
       supabaseClient
         .from('members')
-        .select('id, name, department_id, member_type')
+        .select('id, name, department_id, member_type, sort_order')
         .eq('org_id', orgId)
         .eq('is_active', true),
       supabaseClient
@@ -1863,6 +1864,16 @@ async function loadSignatureStatus() {
     (sigRes.data || []).forEach((s) => signedAtByMember.set(s.member_id, s.created_at));
 
     const deptInfo = new Map((deptRes.data || []).map((d) => [d.id, d]));
+    // 부서 순서 = 구성원관리 화면과 같은 기준(departments.sort_order, 등록 시각·부서명은 사용하지 않음)
+    const deptRank = new Map(
+      (deptRes.data || [])
+        .map((d, i) => ({ d, i }))
+        .sort((a, b) =>
+          (a.d.sort_order != null ? a.d.sort_order : Number.MAX_SAFE_INTEGER) -
+          (b.d.sort_order != null ? b.d.sort_order : Number.MAX_SAFE_INTEGER) ||
+          a.i - b.i)
+        .map((x, rank) => [x.d.id, rank])
+    );
 
     const rows = targetMembers.map((m) => {
       const dept = deptInfo.get(m.department_id);
@@ -1870,7 +1881,8 @@ async function loadSignatureStatus() {
         memberId: m.id,
         name: m.name,
         department: dept ? dept.name : '부서 미지정',
-        deptOrder: dept && dept.sort_order != null ? dept.sort_order : Number.MAX_SAFE_INTEGER,
+        deptOrder: dept ? deptRank.get(dept.id) : Number.MAX_SAFE_INTEGER,
+        memberOrder: m.sort_order != null ? m.sort_order : Number.MAX_SAFE_INTEGER,   // 구성원관리 ▲▼ 순서
         memberType: m.member_type || '',
         signed: signedAtByMember.has(m.id),
         signedAt: signedAtByMember.get(m.id) || null,
@@ -1885,7 +1897,7 @@ async function loadSignatureStatus() {
     if (outsideSigs.length > 0) {
       const { data: outsideMembers, error: outsideErr } = await supabaseClient
         .from('members')
-        .select('id, department_id, member_type, is_active')
+        .select('id, department_id, member_type, is_active, sort_order')
         .eq('org_id', orgId)
         .in('id', outsideSigs.map((s) => s.member_id).filter(Boolean));
       if (outsideErr) throw outsideErr;
@@ -1901,7 +1913,8 @@ async function loadSignatureStatus() {
         memberId: s.member_id,
         name: s.name_snapshot || '(이름 없음)',
         department: dept ? dept.name : (s.department_snapshot || '부서 미지정'),
-        deptOrder: dept && dept.sort_order != null ? dept.sort_order : Number.MAX_SAFE_INTEGER,
+        deptOrder: dept ? deptRank.get(dept.id) : Number.MAX_SAFE_INTEGER,
+        memberOrder: info.sort_order != null ? info.sort_order : Number.MAX_SAFE_INTEGER,
         memberType: info.member_type || '',
         signed: true,
         signedAt: s.created_at || null,
@@ -1909,10 +1922,10 @@ async function loadSignatureStatus() {
       });
     });
 
-    // 부서 순서(sort_order) → 부서명 → 이름 순
+    // 부서 순서 → 구성원 순서(구성원관리의 ▲▼ 순서) → (같을 때만) 이름 순
     rows.sort((a, b) =>
       a.deptOrder - b.deptOrder ||
-      a.department.localeCompare(b.department, 'ko') ||
+      a.memberOrder - b.memberOrder ||
       a.name.localeCompare(b.name, 'ko')
     );
 

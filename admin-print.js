@@ -84,19 +84,14 @@
   //   · sort_order : 기본값 0. "+ 부서 추가"와 엑셀 일괄등록은 이 값을 따로 지정하지 않으므로
   //                  보통 모든 부서가 0입니다. (값이 서로 다르게 지정되어 있으면 그 값이 우선)
   //   · created_at : 부서를 등록한 시각
-  // 순서 기준: sort_order → created_at(등록 시각) → 조회 결과 순서(같은 시각일 때).
-  // ※ 부서명 가나다순은 사용하지 않습니다.
+  // 순서 기준: sort_order → 조회 결과 순서(같은 값일 때). 구성원관리 화면과 같은 기준입니다.
+  // ※ 부서명 가나다순과 등록 시각은 사용하지 않습니다.
   function rankDepartments(departments) {
     const numberOrMax = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : Number.MAX_SAFE_INTEGER);
-    const timeOrMax = (v) => {
-      const t = v ? Date.parse(v) : NaN;
-      return Number.isNaN(t) ? Number.MAX_SAFE_INTEGER : t;
-    };
     const ordered = departments
       .map((d, index) => ({ d, index }))
       .sort((a, b) =>
         (numberOrMax(a.d.sort_order) - numberOrMax(b.d.sort_order)) ||
-        (timeOrMax(a.d.created_at) - timeOrMax(b.d.created_at)) ||
         (a.index - b.index)
       );
     const rank = new Map();
@@ -111,14 +106,13 @@
 
     const [memberRes, deptRes, sigRes] = await Promise.all([
       supabaseClient.from('members')
-        .select('id, name, member_type, department_id, is_active')
+        .select('id, name, member_type, department_id, is_active, sort_order')
         .eq('org_id', orgId)
         .eq('is_active', true),
       supabaseClient.from('departments')
-        .select('id, name, sort_order, created_at')
+        .select('id, name, sort_order')
         .eq('org_id', orgId)
-        .order('sort_order', { ascending: true })
-        .order('created_at', { ascending: true }),
+        .order('sort_order', { ascending: true }),
       supabaseClient.from('signatures')
         .select('member_id, created_at, image_file_id, name_snapshot, department_snapshot')
         .eq('org_id', orgId)
@@ -147,7 +141,7 @@
     const removedInfo = new Map();
     if (outsideSigs.length > 0) {
       const outsideRes = await supabaseClient.from('members')
-        .select('id, department_id, is_active')
+        .select('id, department_id, is_active, sort_order')
         .eq('org_id', orgId)
         .in('id', outsideSigs.map((s) => s.member_id).filter(Boolean));
       if (outsideRes.error) throw outsideRes.error;
@@ -161,6 +155,7 @@
       return {
         deptName: dept ? dept.name : '(부서 미지정)',
         deptOrder: dept ? deptRank.get(dept.id) : Number.MAX_SAFE_INTEGER, // 부서 미지정은 맨 뒤
+        memberOrder: m.sort_order != null ? m.sort_order : Number.MAX_SAFE_INTEGER,   // 구성원관리 ▲▼ 순서
         name: m.name,
         signed: !!sig,
         fileId: sig && sig.image_file_id ? String(sig.image_file_id) : '',
@@ -175,6 +170,7 @@
       rows.push({
         deptName: dept ? dept.name : (s.department_snapshot || '(부서 미지정)'),
         deptOrder: dept ? deptRank.get(dept.id) : Number.MAX_SAFE_INTEGER,
+        memberOrder: info.sort_order != null ? info.sort_order : Number.MAX_SAFE_INTEGER,
         name: s.name_snapshot || '(이름 없음)',
         signed: true,
         fileId: s.image_file_id ? String(s.image_file_id) : '',
@@ -182,9 +178,10 @@
       });
     });
 
-    // 부서는 등록 순서대로, 같은 부서 안에서는 기존처럼 이름 가나다순
+    // 부서는 등록 순서대로, 같은 부서 안에서는 구성원관리의 ▲▼ 순서(같으면 이름 가나다순)
     rows.sort((a, b) =>
       (a.deptOrder - b.deptOrder) ||
+      (a.memberOrder - b.memberOrder) ||
       a.name.localeCompare(b.name, 'ko')
     );
     rows.forEach((r, i) => { r.no = i + 1; });
